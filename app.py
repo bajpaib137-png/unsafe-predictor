@@ -1,158 +1,98 @@
 import streamlit as st
 import pickle
 import numpy as np
-import pandas as pd
-import plotly.graph_objects as go
 
-# ── Page config ──────────────────────────────────────────────
-st.set_page_config(
-    page_title="Unsafe Behaviour Predictor",
-    page_icon="⚠️",
-    layout="wide"
-)
+with open('unsafe_predictor.pkl', 'rb') as f:
+    model = pickle.load(f)
+with open('scaler.pkl', 'rb') as f:
+    scaler = pickle.load(f)
 
-# ── Custom CSS for nicer UI ──────────────────────────────────
-st.markdown("""
-<style>
-    .block-container { padding-top: 2rem; }
-    .metric-card {
-        background: #f8f9fa;
-        border-radius: 10px;
-        padding: 1rem 1.2rem;
-        margin-bottom: 0.5rem;
-    }
-    .result-safe {
-        background: #e1f5ee;
-        border: 1px solid #5dcaa5;
-        border-radius: 10px;
-        padding: 1.2rem;
-        color: #0f6e56;
-    }
-    .result-unsafe {
-        background: #fcebeb;
-        border: 1px solid #f09595;
-        border-radius: 10px;
-        padding: 1.2rem;
-        color: #a32d2d;
-    }
-</style>
-""", unsafe_allow_html=True)
+st.set_page_config(page_title="Workplace Decision Risk Predictor", layout="centered")
 
-# ── Load model & scaler ──────────────────────────────────────
-@st.cache_resource
-def load_model():
-    with open("unsafe_predictor.pkl", "rb") as f:
-        model = pickle.load(f)
-    with open("scaler.pkl", "rb") as f:
-        scaler = pickle.load(f)
-    return model, scaler
+st.title("Workplace Decision Risk Predictor")
+st.write("This tool predicts unsafe decision-making tendency based on psychological profile.")
+st.write("Trained on n=97 respondents using 5-fold cross-validation.")
+st.divider()
 
-model, scaler = load_model()
+st.subheader("Enter psychological scores")
 
-# ── Header ───────────────────────────────────────────────────
-st.title("⚠️ Unsafe Behaviour Predictor")
-st.caption("Logistic regression model · 5 features · Threshold: unsafe_total > 3")
+col1, col2 = st.columns(2)
 
-# ── Model metrics row ────────────────────────────────────────
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("Test Accuracy", "60%")
-m2.metric("CV F1 Score",   "0.544")
-m3.metric("Test AUC",      "0.606")
-m4.metric("Training Size", "77")
+with col1:
+    imp = st.slider(
+        "Impulsivity (BIS-11 total score)",
+        min_value=30, max_value=120, value=72,
+        help="BIS-11 range: 30–120. Higher = more impulsive."
+    )
+    stress = st.slider(
+        "Perceived Stress (PSS-10 total score)",
+        min_value=0, max_value=40, value=19,
+        help="PSS-10 range: 0–40. Higher = more stressed."
+    )
+    oc = st.slider(
+        "Overconfidence gap (%)",
+        min_value=-40, max_value=60, value=17,
+        help="Mean confidence minus accuracy. Positive = overconfident."
+    )
+
+with col2:
+    rp = st.slider(
+        "Risk perception (scenario average)",
+        min_value=1.0, max_value=5.0, value=2.4, step=0.1,
+        help="Average risk rating across scenarios. Higher = perceives more risk."
+    )
+    jt = st.selectbox(
+        "Job type",
+        options=["Clerical / Office", "Manufacturing / Production"],
+        help="Job environment the respondent identifies with."
+    )
+    jt_val = 0 if "Clerical" in jt else 1
 
 st.divider()
 
-# ── Main layout: inputs (left) | charts (right) ──────────────
-col_left, col_right = st.columns([1, 1], gap="large")
+if st.button("Predict decision risk pattern", type="primary"):
+    input_data = scaler.transform([[imp, stress, oc, rp, jt_val]])
+    prediction = model.predict(input_data)[0]
+    probability = model.predict_proba(input_data)[0]
 
-with col_left:
-    st.subheader("Worker Profile")
+    prob_unsafe = probability[1] * 100
+    prob_safe   = probability[0] * 100
 
-    impulsivity     = st.slider("⚡ Impulsivity",      1, 10, 5)
-    stress          = st.slider("😟 Stress",           1, 10, 5)
-    overconfidence  = st.slider("⭐ Overconfidence",   1, 10, 5)
-    risk_perception = st.slider("👁️ Risk Perception",  1, 10, 5)
-    job_type        = st.radio(
-        "💼 Job Type",
-        options=[0, 1],
-        format_func=lambda x: "Low Risk (0)" if x == 0 else "High Risk (1)",
-        horizontal=True
-    )
+    st.subheader("Prediction Result")
 
-    if st.button("Run Prediction ▶", type="primary", use_container_width=True):
-        input_data   = np.array([[impulsivity, stress, overconfidence,
-                                   risk_perception, job_type]])
-        input_scaled = scaler.transform(input_data)
-        prediction   = model.predict(input_scaled)[0]
-        probability  = model.predict_proba(input_scaled)[0][1]
-
-        st.session_state["prediction"]  = prediction
-        st.session_state["probability"] = probability
-
-    if "prediction" in st.session_state:
-        pred = st.session_state["prediction"]
-        prob = st.session_state["probability"]
-
-        if pred == 1:
-            st.markdown(f"""
-            <div class="result-unsafe">
-                <strong>🔴 Likely UNSAFE behaviour</strong><br>
-                Probability of unsafe behaviour: <strong>{prob:.1%}</strong>
-            </div>
-            """, unsafe_allow_html=True)
+    col3, col4 = st.columns(2)
+    with col3:
+        if prediction == 1:
+            st.error(f"Higher unsafe decision tendency")
         else:
-            st.markdown(f"""
-            <div class="result-safe">
-                <strong>🟢 Likely SAFE behaviour</strong><br>
-                Probability of unsafe behaviour: <strong>{prob:.1%}</strong>
-            </div>
-            """, unsafe_allow_html=True)
+            st.success(f"Lower unsafe decision tendency")
 
-with col_right:
-    st.subheader("Feature Importance")
+    with col4:
+        st.metric("Probability of unsafe pattern", f"{prob_unsafe:.1f}%")
+        st.metric("Probability of safe pattern",   f"{prob_safe:.1f}%")
 
-    features = ["risk_perception", "stress", "impulsivity",
-                 "job_type", "overconfidence"]
-    coefs    = [0.318, 0.250, -0.200, 0.181, -0.057]
-    colors   = ["#D85A30" if c > 0 else "#1D9E75" for c in coefs]
+    st.divider()
+    st.subheader("Profile breakdown")
 
-    fig = go.Figure(go.Bar(
-        x=coefs,
-        y=features,
-        orientation="h",
-        marker_color=colors,
-        text=[f"{c:+.3f}" for c in coefs],
-        textposition="outside"
-    ))
-    fig.update_layout(
-        xaxis_title="Coefficient",
-        height=280,
-        margin=dict(l=0, r=40, t=10, b=40),
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(zeroline=True, zerolinecolor="#ccc")
+    factors = {
+        "Impulsivity": (imp - 30) / 90,
+        "Stress": stress / 40,
+        "Overconfidence": (oc + 40) / 100,
+        "Low risk perception": 1 - (rp - 1) / 4,
+    }
+
+    for factor, level in factors.items():
+        level_clamped = max(0.0, min(1.0, level))
+        if level_clamped > 0.66:
+            st.warning(f"{factor}: High")
+        elif level_clamped > 0.33:
+            st.info(f"{factor}: Moderate")
+        else:
+            st.success(f"{factor}: Low")
+
+    st.divider()
+    st.caption(
+        "This tool is a research instrument built on scenario-based survey data (n=97). "
+        "It predicts decision-making tendency, not actual workplace behaviour. "
+        "Not intended for clinical or HR evaluation purposes."
     )
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.subheader("Confusion Matrix")
-
-    cm_data = [[5, 4], [4, 7]]
-    cm_labels = [["TN: 5", "FP: 4"], ["FN: 4", "TP: 7"]]
-    cm_colors = [["#E1F5EE", "#FCEBEB"], ["#FCEBEB", "#E1F5EE"]]
-
-    cm_fig = go.Figure(go.Heatmap(
-        z=cm_data,
-        x=["Predicted Safe", "Predicted Unsafe"],
-        y=["Actual Safe", "Actual Unsafe"],
-        text=cm_labels,
-        texttemplate="%{text}",
-        colorscale=[[0, "#E1F5EE"], [1, "#5DCAA5"]],
-        showscale=False
-    ))
-    cm_fig.update_layout(
-        height=220,
-        margin=dict(l=0, r=0, t=10, b=40),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)"
-    )
-    st.plotly_chart(cm_fig, use_container_width=True)
